@@ -153,3 +153,38 @@ def test_price_panel_accepts_canonical_parquet_and_does_not_invent_arrivals(tmp_
     assert metadata["source"].startswith("Hugging Face dataset")
     assert metadata["quality"]["unique_market_variety_series"] == 2
     assert output_path.exists()
+
+
+
+def test_hf_price_history_builds_seven_price_only_features(tmp_path: Path):
+    from src.prices.build_price_dataset import build_price_dataset
+
+    rows = []
+    for month_index, period in enumerate(pd.date_range("2017-01-01", "2024-12-01", freq="MS")):
+        value = 1500 + 2 * month_index + 80 * np.sin(2 * np.pi * (period.month - 1) / 12)
+        rows.append({
+            "series_id": "market|maize|yellow|faq",
+            "state": "Maharashtra",
+            "district": "Nagpur",
+            "market": "Nagpur APMC",
+            "variety": "Yellow",
+            "grade": "FAQ",
+            "period": period,
+            "modal_price": value,
+            "min_price": value - 70,
+            "max_price": value + 90,
+            "reporting_days": 10,
+            # Intentionally no arrival_qty column: this mirrors the HF dataset.
+        })
+    panel_path = tmp_path / "monthly_no_arrivals.csv"
+    pd.DataFrame(rows).to_csv(panel_path, index=False)
+    output_dir = tmp_path / "price_dataset"
+
+    metadata = build_price_dataset(
+        panel_path, output_dir, window=12, train_end=2020, val_end=2021
+    )
+    assert metadata["arrival_feature_included"] is False
+    assert len(metadata["feature_columns"]) == 7
+    with np.load(output_dir / "test.npz", allow_pickle=False) as test_data:
+        assert test_data["X"].shape[-1] == 7
+        assert np.all(test_data["grade"] == "FAQ")
