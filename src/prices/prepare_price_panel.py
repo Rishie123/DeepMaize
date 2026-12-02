@@ -70,8 +70,12 @@ def _standardise_geography(frame: pd.DataFrame, label: str) -> pd.DataFrame:
     frame["variety"] = frame.get(
         "variety", pd.Series("UNSPECIFIED", index=frame.index)
     ).fillna("UNSPECIFIED").astype(str).str.strip()
+    frame["grade"] = frame.get(
+        "grade", pd.Series("UNSPECIFIED", index=frame.index)
+    ).fillna("UNSPECIFIED").astype(str).str.strip()
     frame["commodity_key"] = frame["commodity"].map(normalise_text)
     frame["variety_key"] = frame["variety"].map(normalise_text)
+    frame["grade_key"] = frame["grade"].map(normalise_text)
     frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
     frame = frame.dropna(subset=["date"])
     frame["period"] = frame["date"].dt.to_period("M").dt.to_timestamp()
@@ -164,7 +168,8 @@ def prepare_price_panel(
     # Aggregate prices to monthly values; use median of daily modal quotations.
     series_keys = [
         "state", "district", "MARKET_KEY", "market",
-        "commodity", "commodity_key", "variety", "variety_key", "price_uom",
+        "commodity", "commodity_key", "variety", "variety_key",
+        "grade", "grade_key", "price_uom",
     ]
     monthly_prices = (
         prices.groupby(series_keys + ["period"], dropna=False)
@@ -231,7 +236,9 @@ def prepare_price_panel(
         monthly_prices["district"].map(normalise_text) + "|" +
         monthly_prices["MARKET_KEY"].astype(str) + "|" +
         monthly_prices["commodity_key"].astype(str) + "|" +
-        monthly_prices["variety_key"].astype(str)
+        monthly_prices["variety_key"].astype(str) + "|" +
+        monthly_prices["grade_key"].astype(str) + "|" +
+        monthly_prices["price_uom"].astype(str)
     )
     if monthly_prices.duplicated(["series_id", "period"]).any():
         raise ValueError("Monthly panel contains duplicate series_id × period rows")
