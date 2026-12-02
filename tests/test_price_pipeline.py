@@ -108,7 +108,7 @@ def test_price_dataset_uses_only_prior_consecutive_months_and_chronological_spli
     output_dir = tmp_path / "dataset"
 
     metadata = build_price_dataset(
-        panel_path, output_dir, window=12, train_end=2018, val_end=2020
+        panel_path, output_dir, window=12, train_end=2019, val_end=2021
     )
 
     assert metadata["task"] == "monthly_maize_mandi_modal_price_forecasting"
@@ -182,7 +182,7 @@ def test_future_only_market_uses_unknown_embedding_index(tmp_path: Path):
 
     output_dir = tmp_path / "future_market_dataset"
     metadata = build_price_dataset(
-        panel_path, output_dir, window=12, train_end=2020, val_end=2021
+        panel_path, output_dir, window=12, train_end=2018, val_end=2020
     )
     with np.load(output_dir / "test.npz", allow_pickle=False) as test:
         unseen = test["series_id"] == future_series
