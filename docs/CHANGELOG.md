@@ -1,17 +1,17 @@
 # Changelog
 
-## Market-price forecasting refactor
+## Hugging Face Agmarknet price-data integration
 
-- Changed the active research target from annual Kharif maize district yield to monthly mandi-level maize modal price.
-- Defined the prediction unit as market × commodity × variety × month and the initial forecast horizon as one calendar month.
-- Added a monthly panel builder that aggregates daily modal-price records, keeps price and arrival series distinct, and preserves market identity.
-- Added leakage-safe rolling 12-month price windows with chronological train/validation/test splits and training-only feature scaling.
-- Added a pooled LSTM with market-series embeddings and price-unit persistence/seasonal-naive baselines.
-- Added market-price metrics and prediction output files.
-- Rewrote the main project, methodology, architecture, ingestion and data dictionary documentation around price forecasting.
-- Kept older yield, weather and soil modules in the repository as legacy reference code; they are not used by the active forecasting workflow.
-- CEDA API terms and source credit requirements are documented; commercial use requires permission or a separately licensed data source.
+- Added data/market_data/download_hf_maize_prices.py for the annual Parquet dataset DHIVAKARNAIDUSUNKARI/mandi-india-daily-prices-2001-2026.
+- The downloader resolves the Hugging Face revision to an immutable commit, discovers available year files, downloads only requested years, caches raw data by commit, scans in Arrow batches and filters maize in Maharashtra, Madhya Pradesh and Chhattisgarh.
+- Canonical daily price output retains market, variety, grade, date, minimum/maximum/modal prices and commodity code; source fields and source-year information are retained.
+- Updated the monthly panel builder to read Parquet and CSV, accept the source schema, and preserve grade/unit series dimensions.
+- Updated the forecasting dataset builder to omit arrival-derived features when no actual arrival quantity exists. The Hugging Face dataset has no arrival column.
+- Added Parquet ingestion, source-schema, geography/commodity filtering, no-arrivals and price-panel tests.
+- Added PyArrow to environment and CI dependencies.
+- Rewrote the main data documentation around the Hugging Face dataset, its schema, missing fields, source attribution, licence ambiguity and reproducibility.
 
-## Previous yield adaptation (legacy)
+## Previous price pipeline and yield adaptation
 
-The original branch work adapted DeepWheat's yield modelling pipeline to Kharif maize. Those files remain for research history but no longer define the active DeepMaize task.
+- Added the pooled monthly PriceLSTM, chronological time-window builder and persistence/seasonal-naive baselines.
+- Retained the original DeepWheat-derived maize yield workflow as legacy research code; it is no longer the active DeepMaize objective.
