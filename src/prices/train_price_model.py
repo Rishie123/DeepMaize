@@ -188,6 +188,7 @@ def train(args: argparse.Namespace) -> dict:
         "district": test_arrays["district"],
         "market": test_arrays["market"],
         "variety": test_arrays["variety"],
+        "grade": test_arrays["grade"],
         "series_id": test_arrays["series_id"],
         "actual_modal_price": actual,
         "predicted_modal_price": test_prediction,
