@@ -93,9 +93,42 @@ def prepare_price_panel(
     arrival total can appear on multiple variety rows; never sum it across
     varieties.
     """
-    raw_prices = pd.read_csv(prices_path)
+    # The Hugging Face ingestion writes canonical Parquet, while older
+    # Agmarknet/CEDA extraction workflows may still provide CSV.
+    if prices_path.suffix.casefold() in {".parquet", ".pq"}:
+        raw_prices = pd.read_parquet(prices_path)
+    else:
+        raw_prices = pd.read_csv(prices_path)
+
+    # Accept the original upstream Hugging Face names as well as the canonical
+    # lower-case schema written by download_hf_maize_prices.py.
+    aliases = {
+        "date": ("Arrival_Date",),
+        "min_price": ("Min_Price",),
+        "max_price": ("Max_Price",),
+        "modal_price": ("Modal_Price",),
+        "state": ("State",),
+        "district": ("District",),
+        "market": ("Market",),
+        "commodity": ("Commodity",),
+        "variety": ("Variety",),
+        "grade": ("Grade",),
+        "commodity_code": ("Commodity_Code",),
+        "price_uom": ("Price_UOM",),
+    }
+    for canonical, candidates in aliases.items():
+        if canonical not in raw_prices.columns:
+            for candidate in candidates:
+                if candidate in raw_prices.columns:
+                    raw_prices[canonical] = raw_prices[candidate]
+                    break
+
     _required(raw_prices, {"modal_price", "date", "state", "district"}, "Prices")
     prices = _standardise_geography(raw_prices, "Prices")
+    if "price_uom" not in prices.columns:
+        prices["price_uom"] = "UNKNOWN"
+    if "source" not in prices.columns:
+        prices["source"] = "Unspecified Agmarknet-compatible input"
     prices["modal_price"] = pd.to_numeric(prices["modal_price"], errors="coerce")
     for column in ("min_price", "max_price"):
         prices[column] = pd.to_numeric(
@@ -131,7 +164,7 @@ def prepare_price_panel(
     # Aggregate prices to monthly values; use median of daily modal quotations.
     series_keys = [
         "state", "district", "MARKET_KEY", "market",
-        "commodity", "commodity_key", "variety", "variety_key",
+        "commodity", "commodity_key", "variety", "variety_key", "price_uom",
     ]
     monthly_prices = (
         prices.groupby(series_keys + ["period"], dropna=False)
@@ -208,12 +241,18 @@ def prepare_price_panel(
     metadata = {
         "project": "DeepMaize",
         "task": "maize_mandi_modal_price_forecasting",
-        "source": "CEDA Agri Market Data / Agmarknet (DMI)",
+        "source": (
+            str(prices["source"].dropna().iloc[0])
+            if "source" in prices.columns and prices["source"].notna().any()
+            else "Agmarknet-compatible price data"
+        ),
         "source_price_file": str(prices_path),
         "source_quantity_file": str(quantities_path) if quantities_path else None,
         "commodity_filter": commodity_filter,
         "target": "monthly median of reported daily modal_price",
-        "target_unit": "INR per quintal (verify against the downloaded provider metadata)",
+        "target_unit": sorted(
+            str(value) for value in monthly_prices["price_uom"].dropna().unique()
+        ),
         "aggregation": {
             "modal_price": "median of daily modal prices within market × variety × month",
             "min_price": "median of daily minimum prices within month",
@@ -234,8 +273,9 @@ def prepare_price_panel(
         },
         "note": (
             "Agmarknet prices are market quotations and do not represent farm-gate prices. "
-            "Market-level arrival_qty is repeated across varieties when the source reports "
-            "arrivals only at commodity level; do not sum it across varieties."
+            "This Hugging Face Agmarknet dataset does not provide an arrival-quantity "
+            "column. Arrival features remain missing unless a separately licensed arrivals "
+            "source is supplied."
         ),
     }
     output_path.with_suffix(".metadata.json").write_text(
