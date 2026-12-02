@@ -1,115 +1,91 @@
 # DeepMaize price-forecasting architecture
 
-This page describes the **active price forecasting pipeline** in src/prices/. The older src/rnn/ CNN-RNN/soil/yield architecture is retained as legacy code and is not used for price prediction.
-
-## Prediction unit and target
-
-The active modelling entity is market × maize variety. Each entity is represented as a monthly time series. The target for month t is the median of the reported daily Agmarknet modal-price quotations for that market and variety during month t.
-
-The forecast horizon is one calendar month. Inputs contain only the previous 12 consecutive calendar months. The model estimates the next monthly modal-price statistic from information available through the preceding month.
+This document describes the active monthly price path in src/prices/. The older src/rnn/ soil/weather/yield architecture remains as legacy code and is not part of this workflow.
 
 ## End-to-end flow
 
-    Agmarknet / CEDA daily mandi prices
-                 |
-                 v
-    market × variety × date price records
-                 |
-                 +----> separate daily arrival records
-                 |                    |
-                 v                    v
-       monthly price aggregation   monthly market arrivals
-                 |                    |
-                 +-------- merge ----+
-                           |
-                           v
-             monthly market-price panel
-                           |
-                           v
-       rolling 12-month windows, chronological split
-                           |
-                           v
-        training-only feature standardisation
-                           |
-                           v
-             pooled two-layer PriceLSTM
-                           |
-                           v
-        inverse log transform -> price-unit output
-                           |
-                           v
-         persistence and seasonal-naive baselines
-                           |
-                           v
-          MAE / RMSE / R² / sMAPE and predictions
+    Hugging Face annual AGMARKNET Parquet files (2001–2026)
+                         |
+                         v
+         Resolve Hub revision to immutable commit
+                         |
+                         v
+       Download selected annual files to local cache
+                         |
+                         v
+      Arrow batch scan -> filter states and maize only
+                         |
+                         v
+          Canonical daily market price Parquet
+                         |
+                         v
+     Monthly median modal/min/max by market/variety/grade
+                         |
+                         v
+      12 consecutive monthly history windows (target t)
+                         |
+                         v
+       train-only feature scaling and chronological split
+                         |
+                         v
+        pooled two-layer PriceLSTM + series embedding
+                         |
+                         v
+         price-unit forecasts and persistence baselines
 
-## Data preparation
+## Source-ingestion details
 
-The Agmarknet downloader retrieves prices and arrivals separately. Price responses are archived as raw JSON and normalised to a common CSV schema. The API is requested at market granularity; the preprocessor refuses a file with no market ID or market name because district-wide prices cannot be treated as individual mandi observations.
+data/market_data/download_hf_maize_prices.py reads dataset repository metadata, discovers annual file names, resolves the selected revision to a commit SHA, downloads the chosen year files and scans each Parquet in Arrow batches.
 
-The monthly panel builder:
+It filters rows by exact state-name membership after case/whitespace normalisation and a case-insensitive maize commodity substring. Selected daily records are written to data/market_data/hf_mandi/maize_prices.parquet. Upstream files are cached by commit SHA so a newer dataset revision does not silently reuse an old same-named Parquet file.
 
-1. filters to the requested commodity (maize by default);
-2. parses dates and creates calendar-month keys;
-3. checks that positive modal prices are consistent with available minimum and maximum prices;
-4. calculates the median of daily modal prices within a market × variety × month;
-5. aggregates arrival quantity at market × commodity × month and joins it to variety rows;
-6. writes panel metadata with row counts, unique series, date coverage and arrival coverage.
+The source fields include state, district, market, commodity, variety, grade, date, minimum price, maximum price, modal price and commodity code. There is no arrival-quantity or market-ID field in the published feature list.
 
-The quantity feature is not a target. When arrivals are market × commodity values, it may appear on multiple variety rows and must not be summed across varieties.
+## Monthly price panel
+
+src/prices/prepare_price_panel.py accepts the canonical filtered Parquet or CSV. It validates positive modal prices and, when all bounds are present, enforces minimum ≤ modal ≤ maximum. It creates a monthly record for each market × commodity × variety × grade × price unit.
+
+Monthly target: median daily modal price.
+Historical covariates: median daily minimum and maximum price.
+Reporting coverage: count of distinct daily price-observation dates.
+Arrival quantity: null for the Hugging Face source; not synthesised.
+
+Market identity falls back to a normalised market name because the source schema has no market ID. State and district are incorporated into the composite series identifier. Name changes or aliases require an explicit crosswalk if historical continuity is to be asserted.
 
 ## Forecast-window builder
 
-The builder creates one supervised sample for each forecast month with a complete history window.
-
-For target month t and lookback length L=12:
+For target month t and lookback L=12:
 
     X(t) = [features(t-12), ..., features(t-1)]
-    y(t) = log(1 + modal_price(t))
+    y(t) = log(1 + monthly_modal_price(t))
 
-Each historical time step contains log modal/minimum/maximum price, log arrival quantity, an arrival-missing flag and month-of-year sine/cosine terms. The known target month-of-year is also encoded. A stable series index identifies the market × commodity × variety sequence.
+For the current price-only dataset, every month contains seven features: log modal/min/max price and four calendar encodings. Arrival features are added only if actual arrival quantities are supplied in the monthly panel. The builder does not fill a missing monthly price or jump over a missing calendar month.
 
-The builder does not fill a missing monthly price or jump over a missing calendar month. A missing month breaks the lookback window until 12 subsequent consecutive observations are available. It creates chronological train/validation/test datasets using the target month, not the last input month.
-
-The continuous input scaler is fitted on training windows only and applied unchanged to validation and test windows. The target is log1p transformed but not standardised.
+Training, validation and test datasets are split by target month year. The feature scaler and learned series vocabulary are built using training samples only. Unseen held-out series use embedding index 0 and are cold-start cases.
 
 ## PriceLSTM
 
-The model contains a two-layer LSTM encoder and market-series embedding:
+src/prices/model.py contains a two-layer LSTM encoder and market-series embedding:
 
-- Sequence input: batch × 12 months × 9 features.
-- Recurrent encoder: two LSTM layers, hidden dimension configurable (default 64).
-- Market context: learned embedding for the market × variety time-series identity (default 12 dimensions).
-- Regression head: concatenate final temporal state and series embedding, then map through a ReLU/dropout hidden layer to one scalar.
+- Sequence input: batch × 12 months × feature count (7 when arrivals are unavailable).
+- Recurrent encoder: two LSTM layers, default hidden dimension 64.
+- Market context: learned embedding for market × commodity × variety × grade series (default 12 dimensions).
+- Regression head: concatenate the final temporal state and series embedding, then map to a scalar.
 - Output: predicted log1p next-month modal price.
 
-The model is pooled across all retained market × variety series. The embedding can learn persistent differences between mandis observed in training. New series absent from training receive the unknown embedding index and should be treated as unsupported cold-start cases.
+## Training and evaluation
 
-## Training and selection
+Training uses AdamW and MSE in log-price space. Early stopping and checkpoint selection use validation RMSE after transforming predictions back to the source price unit. The test split is scored only after selecting the checkpoint.
 
-Training uses AdamW and mean squared error in log-price space. Early stopping and checkpoint selection are based on validation RMSE after transforming predictions back to the original price scale. The test split is scored once after model selection.
+Benchmarks are persistence (last available monthly modal price) and seasonal naive (price from the same calendar month one year earlier).
 
-The report compares the LSTM with two benchmarks:
+Metrics are MAE, RMSE, R² and sMAPE. Inspect market/grade-specific errors rather than relying only on pooled metrics.
 
-- Persistence: next month's price equals the last available month's modal price.
-- Seasonal naive: next month's price equals the price 12 months earlier.
+## Known limitations
 
-Metrics are MAE, RMSE, R² and symmetric MAPE (sMAPE). Evaluate errors by state and market in addition to pooled metrics.
-
-## Leakage controls
-
-- Inputs stop at the month before the forecast target.
-- Current/target-month arrivals are never used to predict that month's price.
-- No target-month minimum, maximum or modal price enters the features.
-- Windows require consecutive calendar months; missing data are not bridged.
-- The feature scaler is fitted only on training windows.
-- Train/validation/test splits are chronological by target month.
-- Validation selects checkpoints; test metrics do not select epochs, seeds or features.
-
-## Limitations
-
-- The prediction is a monthly median of reported daily modal prices, not a transaction-weighted price.
-- Agmarknet is an observational reporting system; coverage differs by market and time.
-- The model is not a farm-gate or retail price model.
-- CEDA API usage is currently subject to non-commercial terms and attribution requirements.
-- No real-data training or empirical forecasting accuracy is claimed until the downloader has been run successfully and data quality has been reviewed.
+- The Hugging Face dataset is a third-party repackaging of AGMARKNET/data.gov.in records.
+- No arrival quantity is provided.
+- No durable market identifier is listed; market names may change.
+- The Parquet schema does not include explicit price units.
+- The 2026 data file may be incomplete.
+- No real-data accuracy claim is made until download, audit and held-out evaluation are run.
