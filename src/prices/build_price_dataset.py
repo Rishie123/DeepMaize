@@ -35,6 +35,18 @@ FEATURE_COLUMNS = [
 ]
 
 
+def build_series_vocabulary(training_series: list[str]) -> dict[str, int]:
+    """Assign stable positive embedding indices to training-only series IDs.
+
+    Index zero is deliberately reserved for any market-variety-grade series
+    first observed after the training period (an unseen/cold-start series).
+    """
+    return {
+        series_id: index + 1
+        for index, series_id in enumerate(sorted(set(training_series)))
+    }
+
+
 def _to_float(row: pd.Series, key: str, fallback: float = 0.0) -> float:
     value = pd.to_numeric(pd.Series([row.get(key)]), errors="coerce").iloc[0]
     return float(value) if pd.notna(value) else fallback
@@ -176,9 +188,7 @@ def build_price_dataset(
     })
     if not training_series:
         raise ValueError("No market series have training-window samples")
-    series_vocab = {
-        value: index + 1 for index, value in enumerate(training_series)
-    }
+    series_vocab = build_series_vocabulary(training_series)
     for sample in samples:
         sample["series_index"] = series_vocab.get(sample["series_id"], 0)
 
