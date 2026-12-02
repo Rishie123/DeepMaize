@@ -91,11 +91,9 @@ def prepare_price_panel(
 ) -> tuple[pd.DataFrame, dict]:
     """Create one monthly record per market, commodity and variety.
 
-    Daily modal prices are median-aggregated within month to reduce sensitivity
-    to a small number of unusual daily reports. Monthly arrivals are summed
-    across daily records at market × commodity level. The same commodity-level
-    arrival total can appear on multiple variety rows; never sum it across
-    varieties.
+    Daily modal prices are median-aggregated within month. Arrival quantities
+    are optional; the Hugging Face data source does not provide them, so no
+    arrival series is fabricated when that source is used.
     """
     # The Hugging Face ingestion writes canonical Parquet, while older
     # Agmarknet/CEDA extraction workflows may still provide CSV.
@@ -153,6 +151,7 @@ def prepare_price_panel(
 
     total_price_rows = len(prices)
     prices = prices[prices["modal_price"].gt(0)].copy()
+    positive_modal_price_rows = len(prices)
     # Official data-entry validation expects min <= modal <= max. If both
     # bounds exist, flag and exclude rows that violate this check.
     has_bounds = prices["min_price"].notna() & prices["max_price"].notna()
@@ -268,7 +267,7 @@ def prepare_price_panel(
         },
         "quality": {
             "input_price_rows_for_commodity": int(total_price_rows),
-            "invalid_or_nonpositive_modal_price_rows_removed": int(total_price_rows - len(prices) - invalid_bound_rows),
+            "missing_or_nonpositive_modal_price_rows_removed": int(total_price_rows - positive_modal_price_rows),
             "rows_removed_for_min_modal_max_order": invalid_bound_rows,
             "quantity_rows_used": quantity_rows,
             "monthly_panel_rows": int(len(monthly_prices)),
