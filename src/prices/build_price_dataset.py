@@ -100,6 +100,8 @@ def build_price_dataset(
 
     panel["period"] = pd.to_datetime(panel["period"], errors="coerce")
     panel["modal_price"] = pd.to_numeric(panel["modal_price"], errors="coerce")
+    if "grade" not in panel.columns:
+        panel["grade"] = "UNSPECIFIED"
     if "arrival_qty" not in panel.columns:
         panel["arrival_qty"] = np.nan
     panel["arrival_qty"] = pd.to_numeric(panel["arrival_qty"], errors="coerce")
@@ -156,6 +158,7 @@ def build_price_dataset(
                 "district": str(target_row["district"]),
                 "market": str(target_row["market"]),
                 "variety": str(target_row["variety"]),
+                "grade": str(target_row.get("grade", "UNSPECIFIED")),
             })
 
     if not samples:
@@ -221,6 +224,7 @@ def build_price_dataset(
             "district": np.asarray([s["district"] for s in rows], dtype="U120"),
             "market": np.asarray([s["market"] for s in rows], dtype="U160"),
             "variety": np.asarray([s["variety"] for s in rows], dtype="U120"),
+            "grade": np.asarray([s["grade"] for s in rows], dtype="U120"),
         }
         np.savez_compressed(output_dir / f"{name}.npz", **payload)
         split_years[name] = sorted({int(s["year"]) for s in rows})
@@ -230,9 +234,13 @@ def build_price_dataset(
     metadata = {
         "project": "DeepMaize",
         "task": "monthly_maize_mandi_modal_price_forecasting",
-        "prediction_unit": "market × variety × target month",
+        "prediction_unit": "market × variety × grade × target month",
         "target": "monthly median of reported daily modal_price",
-        "target_unit": "INR per quintal (verify against the downloaded provider metadata)",
+        "target_unit": (
+            sorted(str(value) for value in panel["price_uom"].dropna().unique())
+            if "price_uom" in panel.columns and panel["price_uom"].notna().any()
+            else ["unknown; inspect source metadata"]
+        ),
         "forecast_horizon_months": 1,
         "lookback_months": window,
         "feature_columns": feature_columns,
@@ -261,7 +269,7 @@ def build_price_dataset(
         },
         "leakage_controls": [
             "Target month price is never included in its own input window.",
-            "Arrival quantity is included only for historical months.",
+            "Arrival-derived features are used only when present in the input source and then only for historical months.",
             "All input scalers are fitted on training samples only.",
             "Splits are chronological by target month.",
             "Missing months are not forward-filled or bridged.",
