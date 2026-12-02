@@ -29,3 +29,4 @@ requests
 rasterstats
 tqdm
 pytest
+pyarrow
