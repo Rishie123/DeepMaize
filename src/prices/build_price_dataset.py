@@ -21,6 +21,12 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
 
+PRICE_ONLY_FEATURE_COLUMNS = [
+    "log_modal_price", "log_min_price", "log_max_price",
+    "history_month_sin", "history_month_cos",
+    "forecast_month_sin", "forecast_month_cos",
+]
+ARRIVAL_FEATURE_COLUMNS = ["log_arrival_qty", "arrival_missing"]
 FEATURE_COLUMNS = [
     "log_modal_price", "log_min_price", "log_max_price",
     "log_arrival_qty", "arrival_missing",
@@ -34,8 +40,13 @@ def _to_float(row: pd.Series, key: str, fallback: float = 0.0) -> float:
     return float(value) if pd.notna(value) else fallback
 
 
-def _month_features(history: pd.DataFrame, forecast_month: int) -> np.ndarray:
-    """Transform prior months to numeric, scale-stable model features."""
+def _month_features(
+    history: pd.DataFrame,
+    forecast_month: int,
+    *,
+    include_arrivals: bool = True,
+) -> np.ndarray:
+    """Transform prior months; omit arrival features when the source has none."""
     rows = []
     target_angle = 2 * np.pi * (forecast_month - 1) / 12
     for _, row in history.iterrows():
@@ -49,12 +60,18 @@ def _month_features(history: pd.DataFrame, forecast_month: int) -> np.ndarray:
         arrival = 0.0 if arrival_missing else max(float(arrival_value), 0.0)
         month = int(pd.Timestamp(row["period"]).month)
         angle = 2 * np.pi * (month - 1) / 12
-        rows.append([
+        price_and_calendar = [
             np.log1p(modal), np.log1p(max(minimum, 0.0)),
-            np.log1p(max(maximum, 0.0)), np.log1p(arrival),
-            arrival_missing, np.sin(angle), np.cos(angle),
+            np.log1p(max(maximum, 0.0)),
+        ]
+        calendar = [
+            np.sin(angle), np.cos(angle),
             np.sin(target_angle), np.cos(target_angle),
-        ])
+        ]
+        if include_arrivals:
+            rows.append(price_and_calendar + [np.log1p(arrival), arrival_missing] + calendar)
+        else:
+            rows.append(price_and_calendar + calendar)
     return np.asarray(rows, dtype=np.float32)
 
 
@@ -83,6 +100,14 @@ def build_price_dataset(
 
     panel["period"] = pd.to_datetime(panel["period"], errors="coerce")
     panel["modal_price"] = pd.to_numeric(panel["modal_price"], errors="coerce")
+    if "arrival_qty" not in panel.columns:
+        panel["arrival_qty"] = np.nan
+    panel["arrival_qty"] = pd.to_numeric(panel["arrival_qty"], errors="coerce")
+    include_arrivals = bool(panel["arrival_qty"].notna().any())
+    feature_columns = (
+        FEATURE_COLUMNS if include_arrivals
+        else PRICE_ONLY_FEATURE_COLUMNS
+    )
     if "reporting_days" not in panel.columns:
         panel["reporting_days"] = 1
     panel["reporting_days"] = pd.to_numeric(panel["reporting_days"], errors="coerce").fillna(0)
@@ -112,7 +137,10 @@ def build_price_dataset(
             target_price = float(target_row["modal_price"])
             if not np.isfinite(target_price) or target_price <= 0:
                 continue
-            x = _month_features(history, int(target_period.month))
+            x = _month_features(
+                history, int(target_period.month),
+                include_arrivals=include_arrivals,
+            )
             last_price = float(history.iloc[-1]["modal_price"])
             seasonal_price = float(history.iloc[0]["modal_price"]) if window >= 12 else np.nan
             samples.append({
@@ -207,7 +235,8 @@ def build_price_dataset(
         "target_unit": "INR per quintal (verify against the downloaded provider metadata)",
         "forecast_horizon_months": 1,
         "lookback_months": window,
-        "feature_columns": FEATURE_COLUMNS,
+        "feature_columns": feature_columns,
+        "arrival_feature_included": include_arrivals,
         "series_vocabulary": series_vocab,
         "n_series": len(series_vocab),
         "unknown_series_index": 0,
