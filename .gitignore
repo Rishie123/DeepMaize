@@ -96,3 +96,5 @@ Thumbs.db
 # Downloaded Agmarknet/CEDA responses and exports
 data/market_data/agmarknet/
 data/market_data/agmarknet_smoke/
+# Downloaded Hugging Face Agmarknet yearly Parquet cache and filtered output
+data/market_data/hf_mandi/
