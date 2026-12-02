@@ -86,8 +86,8 @@ def get_dataset_info(
     timeout: int,
 ) -> dict[str, Any]:
     """Resolve a mutable branch/tag to a fixed Hub commit and list its files."""
-    url = f"https://huggingface.co/api/datasets/{repo_id}"
-    response = session.get(url, params={"revision": revision}, timeout=timeout)
+    url = f"https://huggingface.co/api/datasets/{repo_id}/revision/{revision}"
+    response = session.get(url, timeout=timeout)
     response.raise_for_status()
     info = response.json()
     commit = info.get("sha")
@@ -305,7 +305,9 @@ def download_and_filter(
             f"Available years: {min(files)}–{max(files)}"
         )
 
-    raw_dir = output_dir / "raw"
+    # Store cache files under the resolved immutable revision so a later
+    # upstream update cannot accidentally reuse stale same-named Parquet files.
+    raw_dir = output_dir / "raw" / commit
     raw_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / "maize_prices.parquet"
