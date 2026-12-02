@@ -108,7 +108,7 @@ def test_price_dataset_uses_only_prior_consecutive_months_and_chronological_spli
     output_dir = tmp_path / "dataset"
 
     metadata = build_price_dataset(
-        panel_path, output_dir, window=12, train_end=2020, val_end=2021
+        panel_path, output_dir, window=12, train_end=2018, val_end=2020
     )
 
     assert metadata["task"] == "monthly_maize_mandi_modal_price_forecasting"
@@ -162,7 +162,7 @@ def test_future_only_market_uses_unknown_embedding_index(tmp_path: Path):
     panel = pd.read_csv(panel_path)
     future_series = "Madhya Pradesh|Bhopal|id:103|maize|hybrid"
     future_rows = []
-    for month_index, period in enumerate(pd.date_range("2021-01-01", "2024-12-01", freq="MS")):
+    for month_index, period in enumerate(pd.date_range("2020-01-01", "2024-12-01", freq="MS")):
         value = 1700 + month_index * 2
         future_rows.append({
             "series_id": future_series,
